@@ -1,0 +1,177 @@
+{
+ "unit": "daj-20260101-000000-abc123",
+ "calls": [
+  {
+   "label": "start-ok",
+   "argv": [
+    "systemd-run",
+    "--user",
+    "--unit",
+    "daj-20260101-000000-abc123",
+    "--collect",
+    "--working-directory",
+    "/srv/example",
+    "-p",
+    "RuntimeMaxSec=60",
+    "--setenv",
+    "HOME=/srv/example",
+    "--setenv",
+    "LANG=C.UTF-8",
+    "--setenv",
+    "PATH=/usr/local/bin:/usr/bin:/bin",
+    "--",
+    "sleep",
+    "30"
+   ],
+   "rc": 0,
+   "stdout": "",
+   "stderr": "Running as unit: daj-20260101-000000-abc123.service; invocation ID: aaaabbbbccccddddeeeeffff00001111\n"
+  },
+  {
+   "label": "show-running",
+   "argv": [
+    "systemctl",
+    "--user",
+    "show",
+    "-p",
+    "LoadState",
+    "-p",
+    "ActiveState",
+    "-p",
+    "SubState",
+    "daj-20260101-000000-abc123.service"
+   ],
+   "rc": 0,
+   "stdout": "LoadState=loaded\nActiveState=active\nSubState=running\n",
+   "stderr": ""
+  },
+  {
+   "label": "start-dup",
+   "argv": [
+    "systemd-run",
+    "--user",
+    "--unit",
+    "daj-20260101-000000-abc123",
+    "--collect",
+    "--working-directory",
+    "/srv/example",
+    "-p",
+    "RuntimeMaxSec=60",
+    "--setenv",
+    "LANG=C.UTF-8",
+    "--",
+    "sleep",
+    "30"
+   ],
+   "rc": 1,
+   "stdout": "",
+   "stderr": "Failed to start transient service unit: Unit daj-20260101-000000-abc123.service was already loaded or has a fragment file.\n"
+  },
+  {
+   "label": "stop-running",
+   "argv": [
+    "systemctl",
+    "--user",
+    "stop",
+    "daj-20260101-000000-abc123.service"
+   ],
+   "rc": 0,
+   "stdout": "",
+   "stderr": ""
+  },
+  {
+   "label": "show-gone",
+   "argv": [
+    "systemctl",
+    "--user",
+    "show",
+    "-p",
+    "LoadState",
+    "-p",
+    "ActiveState",
+    "-p",
+    "SubState",
+    "daj-20260101-000000-abc123.service"
+   ],
+   "rc": 0,
+   "stdout": "LoadState=not-found\nActiveState=inactive\nSubState=dead\n",
+   "stderr": ""
+  },
+  {
+   "label": "stop-gone",
+   "argv": [
+    "systemctl",
+    "--user",
+    "stop",
+    "daj-20260101-000000-abc123.service"
+   ],
+   "rc": 5,
+   "stdout": "",
+   "stderr": "Failed to stop daj-20260101-000000-abc123.service: Unit daj-20260101-000000-abc123.service not loaded.\n"
+  },
+  {
+   "label": "start-badprop",
+   "argv": [
+    "systemd-run",
+    "--user",
+    "--unit",
+    "daj-20260101-000000-abc123",
+    "--collect",
+    "--working-directory",
+    "/srv/example",
+    "-p",
+    "RuntimeMaxSec=0x",
+    "--",
+    "true"
+   ],
+   "rc": 1,
+   "stdout": "",
+   "stderr": "Failed to parse RuntimeMaxSec=0x: Invalid argument\n"
+  },
+  {
+   "label": "start-nobus",
+   "argv": [
+    "env",
+    "-u",
+    "XDG_RUNTIME_DIR",
+    "-u",
+    "DBUS_SESSION_BUS_ADDRESS",
+    "systemd-run",
+    "--user",
+    "--unit",
+    "daj-20260101-000000-abc123",
+    "--collect",
+    "--working-directory",
+    "/srv/example",
+    "--",
+    "true"
+   ],
+   "rc": 1,
+   "stdout": "",
+   "stderr": "Failed to connect to bus: No medium found\n"
+  },
+  {
+   "label": "show-nobus",
+   "argv": [
+    "env",
+    "-u",
+    "XDG_RUNTIME_DIR",
+    "-u",
+    "DBUS_SESSION_BUS_ADDRESS",
+    "systemctl",
+    "--user",
+    "show",
+    "-p",
+    "LoadState",
+    "-p",
+    "ActiveState",
+    "-p",
+    "SubState",
+    "daj-20260101-000000-abc123.service"
+   ],
+   "rc": 1,
+   "stdout": "",
+   "stderr": "Failed to connect to bus: No medium found\n"
+  }
+ ]
+}

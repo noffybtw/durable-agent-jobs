@@ -1,0 +1,9 @@
+# Runs one `jobs check` pass. Install both files into ~/.config/systemd/user/, then:
+#   systemctl --user daemon-reload && systemctl --user enable --now durable-jobs-check.timer
+[Unit]
+Description=durable-agent-jobs: find ended and lost jobs, send due notifications
+
+[Service]
+Type=oneshot
+# The file notifier; use command:... or webhook:... to wake an agent instead.
+ExecStart=%h/.local/bin/jobs check --notifier file:%h/.local/state/durable-jobs/events.jsonl

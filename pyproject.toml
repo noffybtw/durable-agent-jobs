@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=69,<90"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "durable-agent-jobs"
+version = "0.1.0"
+description = "Long agent tasks as systemd --user units that survive the turn and a restart, one notification per job end"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Yaroslav Kostyk" }]
+dependencies = []
+
+[project.scripts]
+jobs = "durable_jobs.cli:main"
+
+[project.optional-dependencies]
+dev = [
+  "hypothesis>=6.174.1,<7",
+  "pytest>=9.2,<10",
+  "pytest-socket>=0.8.1,<0.9",
+  "ruff>=0.17.7,<0.18",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+
+[tool.pytest.ini_options]
+addopts = "-q --disable-socket"
+testpaths = ["tests"]
+pythonpath = ["."]
+markers = ["systemd: needs a running systemd --user manager (skipped where none answers)"]
