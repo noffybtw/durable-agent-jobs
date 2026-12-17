@@ -26,7 +26,7 @@ def test_variable_passed_with_env_is_fine():
 
 
 def test_shell_noise_and_own_config_are_ignored():
-    own = PARENT | {"SHLVL": "3", "_": "/usr/bin/jobs", "PWD": "/x", "DURABLE_JOBS_DIR": "/s"}
+    own = PARENT | {"SHLVL": "3", "_": "/usr/bin/djobs", "PWD": "/x", "DURABLE_JOBS_DIR": "/s"}
     assert envguard.lost_vars(own, PARENT, set()) == []
 
 

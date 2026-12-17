@@ -1,7 +1,7 @@
-"""Refuse `FOO=1 jobs start -- cmd`: the unit is started by the user manager and does not inherit
+"""Refuse `FOO=1 djobs start -- cmd`: the unit is started by the user manager and does not inherit
 the caller's environment, so FOO would be silently missing inside the job.
 
-A variable counts as "set for this call" when the `jobs` process has it but its parent did not have
+A variable counts as "set for this call" when the `djobs` process has it but its parent did not have
 it (or had another value) when the parent started (/proc/<ppid>/environ). Those must be passed with
 `--env NAME`. When the parent cannot be read (pid 1, the user manager itself, another user) the
 guard has nothing to compare with and lets the start go ahead.
@@ -13,7 +13,7 @@ import os
 from collections.abc import Mapping
 from pathlib import Path
 
-# Set by shells and terminals per process, or configuration for `jobs` itself, not for the command.
+# Set by shells and terminals per process, or configuration for `djobs` itself, not for the command.
 NOISE = frozenset(
     {
         "_",

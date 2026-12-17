@@ -3,7 +3,7 @@
 A job ends in one of four states:
   done     the command exited with status 0
   failed   it exited non-zero or was killed by a signal it could see (SIGTERM, a runtime limit)
-  stopped  `jobs stop` ended it
+  stopped  `djobs stop` ended it
   lost     the unit is gone and the wrapper never wrote a result (SIGKILL, OOM kill, reboot)
 `start-failed` marks a job whose unit never started; the caller got the error at once, so it is
 not notified.
@@ -126,7 +126,7 @@ def stop(cfg: Config, job_id: str) -> str:
             return f"{job_id}: already {done['state']}"
         job = store.read_json(d / "job.json")
         # Written first: the wrapper, terminated by the stop, then finds a result and keeps it.
-        store.write_result_once(d, _result(STOPPED, _now(cfg), detail="stopped by jobs stop"))
+        store.write_result_once(d, _result(STOPPED, _now(cfg), detail="stopped by djobs stop"))
     try:
         cfg.units.stop(job["unit"])
     except UnitsError as exc:

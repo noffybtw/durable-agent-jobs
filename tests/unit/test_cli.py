@@ -52,3 +52,18 @@ def test_status_with_no_jobs(state, capsys):
 def test_unknown_option_is_exit_2_without_traceback(state, capsys):
     assert cli.main(["start", "--no-such-option", "--", "true"]) == 2
     assert "Traceback" not in capsys.readouterr().err
+
+
+def test_console_script_names_are_not_shell_builtins():
+    import subprocess
+    import tomllib
+    from pathlib import Path
+
+    project = tomllib.loads((Path(__file__).resolve().parents[2] / "pyproject.toml").read_text())
+    names = set(project["project"]["scripts"])
+    taken = set(
+        subprocess.run(
+            ["bash", "-c", "compgen -b; compgen -k"], capture_output=True, text=True, check=True
+        ).stdout.split()
+    )
+    assert names and not names & taken, names & taken

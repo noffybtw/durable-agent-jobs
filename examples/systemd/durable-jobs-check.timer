@@ -1,5 +1,5 @@
 [Unit]
-Description=durable-agent-jobs: run jobs check every minute
+Description=durable-agent-jobs: run djobs check every minute
 
 [Timer]
 OnBootSec=1min

@@ -5,17 +5,17 @@
 ## What it does
 An AI agent that starts a long task (a build, a scrape, a test run) loses track of it when its turn
 ends or its process restarts, and then either never hears the result or hears it twice.
-`jobs start -- CMD` runs the command as a transient `systemd --user` unit and records it on disk;
-`jobs check` (from a timer) finds jobs that ended, failed or vanished and calls a notifier once per
+`djobs start -- CMD` runs the command as a transient `systemd --user` unit and records it on disk;
+`djobs check` (from a timer) finds jobs that ended, failed or vanished and calls a notifier once per
 job end, retrying a failed notification on a fixed schedule without sending duplicates.
 
 ## Architecture
 ```mermaid
 flowchart LR
-  A[agent turn] -->|jobs start| J[cli]
+  A[agent turn] -->|djobs start| J[cli]
   J --> U[systemd-run --user unit]
   U --> W[wrapper: out.log, result.json]
-  C[jobs check, timer] --> ST[state files, atomic write + flock]
+  C[djobs check, timer] --> ST[state files, atomic write + flock]
   W --> ST
   C --> N[notifier: command / webhook / file]
   N -->|fail| Q[pending wake: 15 min steps, then hourly, give up at 48 h]
@@ -35,12 +35,12 @@ No LLM is called anywhere; the notifier is whatever wakes your agent (a command,
 | The attempt is written to `notify.json` before the notifier is called | write after the call | a `check` killed during the call would otherwise send again on its very next pass | after such a kill the retry waits one schedule step and may be a repeat; every event carries an `event_id` so a receiver can drop it |
 | One `flock` per job, taken non-blocking by `check` | one global lock; no lock | two `check` runs never notify the same end, and a slow notifier for one job does not hold up the others | a job that is busy in another `check` waits for the next pass |
 | Retry schedule as a pure function of the first failure and now (src/durable_jobs/retry.py) | counters in the state file; exponential backoff | testable with a fake clock, and the same answer after a restart of `check` | fixed steps that do not adapt to how long a receiver is down |
-| `jobs start` refuses `FOO=1 jobs start ...` and asks for `--env FOO` | pass the caller's whole environment to the unit; no guard | the unit does not inherit the caller's environment, so a prefix assignment silently goes missing; passing everything would leak the shell's secrets into every job | a variable the parent already had when it started is not detected and still does not reach the unit (tested) |
+| `djobs start` refuses `FOO=1 djobs start ...` and asks for `--env FOO` | pass the caller's whole environment to the unit; no guard | the unit does not inherit the caller's environment, so a prefix assignment silently goes missing; passing everything would leak the shell's secrets into every job | a variable the parent already had when it started is not detected and still does not reach the unit (tested) |
 | A user manager that cannot be reached means "unknown", never "lost" | treat an error as "unit gone" | a wrong bus address would otherwise mark every running job lost and wake every agent | nothing is detected while the manager is unreachable; `check` exits non-zero and says so |
 
 ## How quality is checked
 - Tests: unit, contract (fake `systemd-run` and `systemctl` executables on `PATH` that answer with the shapes captured from one real run of each call), hypothesis property tests and integration tests on a real systemd user manager (marked `systemd`); run with `pytest`; 126 tests passed [R1], of them 9 integration tests passed [R2] on the real user manager. Where no user manager answers (GitHub runners usually have none) the integration tests skip with a reason
-- Bad samples (tests/bad_samples/README.md): first, a notifier that accepts the wake and then runs past the timeout must be called once, not again on every `check` (tests/unit/test_check.py); second, a unit killed with SIGKILL must become `lost` with one wake (unit, contract and real-systemd tests); third, two `check` processes at once must send one notification (unit, contract and real-systemd tests); also a state file cut off mid-write and `FOO=1 jobs start ...`
+- Bad samples (tests/bad_samples/README.md): first, a notifier that accepts the wake and then runs past the timeout must be called once, not again on every `check` (tests/unit/test_check.py); second, a unit killed with SIGKILL must become `lost` with one wake (unit, contract and real-systemd tests); third, two `check` processes at once must send one notification (unit, contract and real-systemd tests); also a state file cut off mid-write and `FOO=1 djobs start ...`
 - Property (hypothesis): under any order of `check`, notifier outcome (accepted, failed, accepted then timed out), a `check` that finds the job locked and clock steps, no job end is delivered twice, no call follows a delivery, calls for one end are at least one schedule step apart and stop by the give-up time
 - Reliability matrix on the real user manager (scripts/matrix.py): job ends done / failed / killed / stopped x notifier ok / fails twice / slow: 12/12 [R3] scenarios passed
 - Eval: no eval: there is no model output to grade
@@ -51,9 +51,9 @@ No LLM is called anywhere; the notifier is whatever wakes your agent (a command,
 - Linux with a systemd user manager only. Jobs that should outlive the user's login session need lingering (`loginctl enable-linger`).
 - Exactly once is not promised. An accepted-then-slow notification is never repeated (at most once); a `check` killed in the middle of a notifier call retries one schedule step later, which may repeat the event (same `event_id`).
 - `lost` covers every end the wrapper could not record: SIGKILL, an OOM kill, a host reboot. It carries no exit status. A host reboot itself was not tested; only SIGKILL of the unit was.
-- "Survives a restart" means the process that started the job (an agent turn, a gateway) may exit or restart: tested by `jobs start` exiting while the unit keeps running. It does not mean the job survives a reboot.
+- "Survives a restart" means the process that started the job (an agent turn, a gateway) may exit or restart: tested by `djobs start` exiting while the unit keeps running. It does not mean the job survives a reboot.
 - The env guard reads the parent's start environment from `/proc`; when it cannot (the parent is the init process, the user manager, or another user's process) it lets the start go ahead. A variable exported before the parent started is not detected.
-- `jobs stop` records `stopped` first and then stops the unit; if `systemctl stop` fails the job reads `stopped` while the unit may still run (the command exits non-zero and says so).
+- `djobs stop` records `stopped` first and then stops the unit; if `systemctl stop` fails the job reads `stopped` while the unit may still run (the command exits non-zero and says so).
 - The integration tests and the matrix ran on one host (environment E1 in docs/RESULTS.md: Ubuntu 24.04, systemd version 255), each scenario once. In the matrix the jobs, the notifier processes and their timeouts are real; the retry schedule ran on a fake clock, not in real time.
 - The webhook notifier was tested only against a local HTTP server on the loopback address; https, redirects and proxies were not tested. A receiver should deduplicate on the `Idempotency-Key` header.
 - The timer unit in examples/systemd/ was not installed or run; the CI workflow has not run on a GitHub runner from this repo yet.
@@ -62,10 +62,10 @@ No LLM is called anywhere; the notifier is whatever wakes your agent (a command,
 ## Run it
 From a fresh clone, on a host with a systemd user manager:
 ```
-pip install -e . && jobs start --name demo --max-runtime 60 -- sh -c 'exit 3'
-sleep 2 && jobs check --notifier "file:$PWD/events.jsonl" && jobs status && cat events.jsonl
+pip install -e . && djobs start --name demo --max-runtime 60 -- sh -c 'exit 3'
+sleep 2 && djobs check --notifier "file:$PWD/events.jsonl" && djobs status && cat events.jsonl
 ```
-For an agent, run `jobs check` from the timer in examples/systemd/ and point `--notifier` at the
+For an agent, run `djobs check` from the timer in examples/systemd/ and point `--notifier` at the
 command that wakes it (examples/notify-append.sh shows the protocol). `pytest` runs the tests
 offline; the integration tests run only where a user manager answers.
 

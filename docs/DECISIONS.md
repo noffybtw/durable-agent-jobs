@@ -10,10 +10,10 @@ One directory per job under the state root (`--state-dir`, `$DURABLE_JOBS_DIR`, 
 
 | File | Written by | When |
 |---|---|---|
-| `job.json` | `jobs start` | before `systemd-run`, again once the unit is launched |
+| `job.json` | `djobs start` | before `systemd-run`, again once the unit is launched |
 | `out.log` | the wrapper | stdout and stderr of the command, appended |
-| `result.json` | the wrapper, `jobs stop`, or `jobs check` (lost) | once; whoever writes first wins, under the job lock |
-| `notify.json` | `jobs check` | before and after every notifier call |
+| `result.json` | the wrapper, `djobs stop`, or `djobs check` (lost) | once; whoever writes first wins, under the job lock |
+| `notify.json` | `djobs check` | before and after every notifier call |
 | `lock` | everyone | `flock` target; `check` takes it non-blocking and skips a busy job |
 
 Every JSON file is written to a temp file in the same directory, fsynced, and renamed over the
@@ -36,7 +36,7 @@ A job without a result whose unit is no longer alive is `lost`.
 
 The wrapper forwards SIGTERM and SIGINT to the command and records `failed` with the signal, so a
 runtime limit (`--max-runtime` = `RuntimeMaxSec`) or a `systemctl stop` that the wrapper sees is a
-failure with a reason, not a loss. `jobs stop` writes `stopped` before it stops the unit; the
+failure with a reason, not a loss. `djobs stop` writes `stopped` before it stops the unit; the
 wrapper then finds a result and keeps it.
 
 ## Notification state machine
@@ -72,7 +72,7 @@ Event keys: `event_id` (`<job id>:<state>`), `job_id`, `name`, `state`, `exit_co
 `detail`, `created_at`, `ended_at`, `attempt`, `log_tail` (the last twenty lines of `out.log`).
 
 ## Env guard
-A variable counts as "set for this call" when the `jobs` process has it but its parent did not (or
+A variable counts as "set for this call" when the `djobs` process has it but its parent did not (or
 had another value) when the parent started (`/proc/<ppid>/environ`; wrappers such as `timeout` and
 `nice` are skipped). Shell bookkeeping (`_`, `SHLVL`, `PWD`, ...), the user bus variables and
 `DURABLE_JOBS_*` are ignored. `PATH`, `HOME` and `LANG` are always passed to the unit.
@@ -81,6 +81,11 @@ had another value) when the parent started (`/proc/<ppid>/environ`; wrappers suc
 Integration tests and the matrix ran as an unprivileged user with its own lingering user manager on
 the host in docs/RESULTS.md environment E1. On a runner without a user manager they skip with the
 reason in the skip message.
+
+## Command name
+The console script is `djobs`, not `jobs`: `jobs` is a bash builtin, so a script of that name
+can never be called from a shell (found by running the README lines verbatim). A test checks every
+console script name against the shell's builtins and keywords.
 
 ## Deviations from the portfolio template
 - No `python -m durable_jobs demo`: the point of the repo is a real systemd unit, which an offline

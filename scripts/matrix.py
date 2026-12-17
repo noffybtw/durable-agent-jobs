@@ -3,7 +3,7 @@
   python scripts/matrix.py --out results/<run-id>
 
 Job ends: done (`true`), failed (`sh -c 'exit 3'`), killed (`sleep 60`, then SIGKILL to the whole
-unit: the job must become lost), stopped (`sleep 60`, then `jobs stop`).
+unit: the job must become lost), stopped (`sleep 60`, then `djobs stop`).
 Notifiers (real command notifiers, real processes): ok (accepts at once), fails-twice (exits
 non-zero on its first two calls), slow (accepts, then runs past the timeout).
 The jobs run on the real manager; `check` runs with a fake clock that moves a quarter hour per

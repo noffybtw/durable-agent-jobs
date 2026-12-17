@@ -14,7 +14,7 @@ authors = [{ name = "Yaroslav Kostyk" }]
 dependencies = []
 
 [project.scripts]
-jobs = "durable_jobs.cli:main"
+djobs = "durable_jobs.cli:main"
 
 [project.optional-dependencies]
 dev = [

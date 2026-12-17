@@ -6,7 +6,7 @@ Every notifier returns one of three outcomes:
   timeout-after-accept  the receiver took the event but did not finish answering in time;
                         recorded as sent and never repeated (a retry here is a duplicate wake)
 
-Kinds (spec string, as given to `jobs check --notifier`):
+Kinds (spec string, as given to `djobs check --notifier`):
   file:PATH       append one JSON line per event (flock), always accepted unless the write fails
   command:CMD     run CMD with the event JSON on stdin. Exit status 0 = accepted. A first stdout
                   line `accepted` means the event is delivered even if the command then fails or

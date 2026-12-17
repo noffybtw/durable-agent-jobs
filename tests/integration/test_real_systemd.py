@@ -77,7 +77,7 @@ def test_real_unit_end_is_recorded_and_notified_once(env, tmp_path, cmd, state, 
 
 
 def test_real_job_outlives_the_process_that_started_it(env, tmp_path):
-    job_id = start(env, "sleep", "3")  # `jobs start` has exited when start() returns
+    job_id = start(env, "sleep", "3")  # `djobs start` has exited when start() returns
     assert unit_alive(env, job_id)
     assert job_result(tmp_path / "state", job_id) is None
     res = wait_for(lambda: job_result(tmp_path / "state", job_id), timeout=30)

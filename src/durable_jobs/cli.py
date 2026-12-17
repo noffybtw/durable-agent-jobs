@@ -1,4 +1,4 @@
-"""Command line: `jobs start | status | tail | stop | check`.
+"""Command line: `djobs start | status | tail | stop | check`.
 
 Exit status: 0 = done, 1 = the request failed (systemd or state error), 2 = bad usage or refused.
 """
@@ -23,7 +23,7 @@ class UsageError(Exception):
 
 
 def _parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="jobs", description="Durable jobs on systemd --user units.")
+    p = argparse.ArgumentParser(prog="djobs", description="Durable jobs on systemd --user units.")
     p.add_argument("--state-dir", type=Path, help="default: $DURABLE_JOBS_DIR or ~/.local/state")
     sub = p.add_subparsers(dest="command", required=True)
     s = sub.add_parser(

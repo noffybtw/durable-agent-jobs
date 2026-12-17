@@ -95,7 +95,7 @@ def notify_state(cfg, job_id) -> dict:
 
 
 def cli_env(tmp_path: Path, path_prefix: str = "", **extra: str) -> dict[str, str]:
-    """A small, known environment for `jobs` run as a child of bash (the env guard compares the
+    """A small, known environment for `djobs` run as a child of bash (the env guard compares the
     child with bash's start environment, so nothing else may differ)."""
     import os
 

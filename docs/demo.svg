@@ -1,13 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="860" height="230" viewBox="0 0 860 230">
   <rect width="860" height="230" fill="#f6f8fa" stroke="#d0d7de"/>
   <g font-family="monospace" font-size="14" fill="#24292f">
-    <text x="16" y="30">$ jobs start --name nightly-tests --max-runtime 3600 -- ./run-tests.sh</text>
+    <text x="16" y="30">$ djobs start --name nightly-tests --max-runtime 3600 -- ./run-tests.sh</text>
     <text x="16" y="52" fill="#57606a">JOB_ID</text>
-    <text x="16" y="82">$ jobs check --notifier command:./wake-agent.sh</text>
+    <text x="16" y="82">$ djobs check --notifier command:./wake-agent.sh</text>
     <text x="16" y="104" fill="#57606a">JOB_ID: failed, notify failed (command: exit status 1: gateway down), next try 00:15</text>
-    <text x="16" y="134">$ jobs check --notifier command:./wake-agent.sh</text>
+    <text x="16" y="134">$ djobs check --notifier command:./wake-agent.sh</text>
     <text x="16" y="156" fill="#57606a">JOB_ID: failed, notified (accepted)</text>
-    <text x="16" y="186">$ jobs check --notifier command:./wake-agent.sh</text>
+    <text x="16" y="186">$ djobs check --notifier command:./wake-agent.sh</text>
     <text x="16" y="208" fill="#57606a">(nothing: this job end was delivered once)</text>
   </g>
 </svg>
