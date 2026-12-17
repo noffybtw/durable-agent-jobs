@@ -8,7 +8,8 @@ Every notifier returns one of three outcomes:
 
 Kinds (spec string, as given to `djobs check --notifier`):
   file:PATH       append one JSON line per event (flock), always accepted unless the write fails
-  command:CMD     run CMD with the event JSON on stdin. Exit status 0 = accepted. A first stdout
+  command:CMD     run CMD with the event JSON on stdin. Exit status 0 within the timeout =
+                  accepted; a child it leaves in the background keeps running. A first stdout
                   line `accepted` means the event is delivered even if the command then fails or
                   runs past the timeout. Anything else = failed.
   webhook:URL     POST the event JSON (http or https) with an Idempotency-Key header. 2xx =
@@ -26,6 +27,7 @@ import os
 import shlex
 import signal
 import subprocess
+import tempfile
 import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
@@ -36,6 +38,8 @@ FAILED = "failed"
 TIMEOUT_AFTER_ACCEPT = "timeout-after-accept"
 DELIVERED = frozenset({ACCEPTED, TIMEOUT_AFTER_ACCEPT})
 DEFAULT_TIMEOUT = 30.0
+KILL_WAIT = 5.0  # seconds to wait for a killed command to be reaped
+READ_LIMIT = 4096  # bytes read from a command's stdout or stderr
 
 
 @dataclass(frozen=True)
@@ -71,45 +75,78 @@ class FileNotifier:
 
 
 class CommandNotifier:
+    """The outcome comes from the exit status, not from the end of stdout: a command that exits 0
+    and leaves a child in the background (the woken turn) is accepted at once and the child lives.
+    stdin and stdout are temp files, so nothing waits for a pipe that a child still holds."""
+
     def __init__(self, argv: list[str], timeout: float = DEFAULT_TIMEOUT):
         self.argv = argv
         self.timeout = timeout
 
     def send(self, event: dict) -> Outcome:
+        with (
+            tempfile.TemporaryFile() as stdin,
+            tempfile.TemporaryFile() as out,
+            tempfile.TemporaryFile() as err,
+        ):
+            stdin.write(json.dumps(event).encode() + b"\n")
+            stdin.flush()
+            stdin.seek(0)
+            return self._send(stdin, out, err)
+
+    def _send(self, stdin, out, err) -> Outcome:
         try:
             proc = subprocess.Popen(
-                self.argv,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                start_new_session=True,
+                self.argv, stdin=stdin, stdout=out, stderr=err, start_new_session=True
             )
         except OSError as exc:
             return Outcome(FAILED, f"command: cannot start: {exc.__class__.__name__}")
-        timed_out = False
-        try:
-            out, err = proc.communicate(json.dumps(event).encode() + b"\n", timeout=self.timeout)
-        except subprocess.TimeoutExpired:
-            timed_out = True
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(proc.pid, signal.SIGKILL)
-            out, err = proc.communicate()
-        lines = out.decode("utf-8", "replace").splitlines()
-        said_accepted = bool(lines) and lines[0].strip() == "accepted"
+        code, timed_out = self._wait(proc)
+        said_accepted = _first_line(out) == "accepted"
         if timed_out:
-            if said_accepted:
+            if code == 0 or said_accepted:
                 return Outcome(TIMEOUT_AFTER_ACCEPT, "command: accepted, then ran past the timeout")
             return Outcome(FAILED, "command: timed out before accepting")
-        if proc.returncode == 0 or said_accepted:
+        if code == 0 or said_accepted:
             return Outcome(ACCEPTED)
-        tail = err.decode("utf-8", "replace").strip().splitlines()
+        tail = _tail(err).splitlines()
         why = tail[-1][:200] if tail else "no stderr"
-        return Outcome(FAILED, f"command: exit status {proc.returncode}: {why}")
+        return Outcome(FAILED, f"command: exit status {code}: {why}")
+
+    def _wait(self, proc: subprocess.Popen) -> tuple[int | None, bool]:
+        """(exit status, timed out). The process group is killed only while the command itself
+        still runs; the wait for the killed command is bounded too."""
+        try:
+            return proc.wait(timeout=self.timeout), False
+        except subprocess.TimeoutExpired:
+            pass
+        code = proc.poll()  # it may have exited just after the timeout
+        if code is None:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                code = proc.wait(timeout=KILL_WAIT)
+        return code, True
+
+
+def _first_line(f) -> str:
+    """The first stdout line, from at most READ_LIMIT bytes; children may still be writing."""
+    head = os.pread(f.fileno(), READ_LIMIT, 0)
+    return head.split(b"\n", 1)[0].decode("utf-8", "replace").strip()
+
+
+def _tail(f) -> str:
+    size = os.fstat(f.fileno()).st_size
+    return os.pread(f.fileno(), READ_LIMIT, max(0, size - READ_LIMIT)).decode("utf-8", "replace")
 
 
 class WebhookNotifier:
     def __init__(self, url: str, timeout: float = DEFAULT_TIMEOUT):
-        parts = urllib.parse.urlsplit(url)
+        try:
+            parts = urllib.parse.urlsplit(url)
+            parts.port  # noqa: B018 - raises ValueError for a port that is not a number
+        except ValueError as exc:
+            raise NotifierSpecError(f"webhook URL: {exc}") from None
         if parts.scheme not in ("http", "https") or not parts.hostname:
             raise NotifierSpecError("webhook URL must be http:// or https:// with a host")
         self.parts = parts

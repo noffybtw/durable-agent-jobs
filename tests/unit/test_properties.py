@@ -3,6 +3,7 @@ timeout, a check that finds the job locked, and clock steps."""
 
 from __future__ import annotations
 
+import bisect
 import tempfile
 from pathlib import Path
 
@@ -12,9 +13,10 @@ from hypothesis import strategies as st
 from durable_jobs import jobs, store
 from durable_jobs.clock import FakeClock
 from durable_jobs.notify import ACCEPTED, DELIVERED, FAILED, TIMEOUT_AFTER_ACCEPT, Outcome
-from durable_jobs.retry import FAST_STEP, GIVE_UP_AFTER
+from durable_jobs.retry import GIVE_UP_AFTER, schedule
 from tests.helpers import START, FakeUnits, finish, start_job, vanish
 
+GRID = [0, *schedule()]  # the first attempt, then every retry slot
 OUTCOMES = st.sampled_from([ACCEPTED, FAILED, TIMEOUT_AFTER_ACCEPT])
 OPS = st.one_of(
     st.tuples(st.just("check")),
@@ -72,8 +74,14 @@ def test_property_one_delivery_per_job_state(tmp_path, ops, outcomes):
         if delivered:
             assert delivered[0] == len(calls) - 1, f"{event_id}: called again after delivery"
         times = [t for t, _ in calls]
-        assert all(b - a >= FAST_STEP for a, b in zip(times, times[1:], strict=False)), event_id
-        assert times[-1] - times[0] <= GIVE_UP_AFTER, event_id
+        # one call per slot of the schedule, none before its slot (a late call and the next slot
+        # on the grid may be less than a step apart)
+        slots = [bisect.bisect_right(GRID, t - times[0]) for t in times]
+        assert all(b > a for a, b in zip(slots, slots[1:], strict=False)), event_id
+        # a check that runs late still makes the attempt that was due: at most one call later
+        # than the give-up time, and nothing after it
+        late = [i for i, t in enumerate(times) if t - times[0] > GIVE_UP_AFTER]
+        assert late in ([], [len(times) - 1]), event_id
     for job_id in ids:
         res = store.read_json(cfg.root / "jobs" / job_id / "result.json")
         if res is None:

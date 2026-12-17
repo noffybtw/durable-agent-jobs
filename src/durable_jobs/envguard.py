@@ -4,7 +4,8 @@ the caller's environment, so FOO would be silently missing inside the job.
 A variable counts as "set for this call" when the `djobs` process has it but its parent did not have
 it (or had another value) when the parent started (/proc/<ppid>/environ). Those must be passed with
 `--env NAME`. When the parent cannot be read (pid 1, the user manager itself, another user) the
-guard has nothing to compare with and lets the start go ahead.
+guard has nothing to compare with and lets the start go ahead. `djobs start --ignore-env NAME`
+lets one named variable through without passing it.
 """
 
 from __future__ import annotations
@@ -13,8 +14,9 @@ import os
 from collections.abc import Mapping
 from pathlib import Path
 
-# Set by shells and terminals per process, by venv activation (its effect reaches the job through
-# the PATH that is always passed), or configuration for `djobs` itself; not meant for the command.
+# Set by shells and terminals per process, by the stock Ubuntu ~/.bashrc (colours, lesspipe), by
+# make for its children, by venv activation (its effect reaches the job through the PATH that is
+# always passed), or configuration for `djobs` itself; not meant for the command.
 NOISE = frozenset(
     {
         "_",
@@ -23,6 +25,12 @@ NOISE = frozenset(
         "OLDPWD",
         "COLUMNS",
         "LINES",
+        "LS_COLORS",
+        "LESSOPEN",
+        "LESSCLOSE",
+        "MAKEFLAGS",
+        "MAKELEVEL",
+        "MFLAGS",
         "VIRTUAL_ENV",
         "VIRTUAL_ENV_PROMPT",
         "XDG_RUNTIME_DIR",
@@ -86,5 +94,6 @@ def refusal(names: list[str]) -> str:
     hint = " ".join(f"--env {n}" for n in names)
     return (
         f"not started: {', '.join(names)} set for this call would not reach the job "
-        f"(the systemd unit does not inherit the caller's environment); pass it with {hint}"
+        f"(the systemd unit does not inherit the caller's environment); pass it with {hint}, "
+        f"or --ignore-env NAME if the job does not need it"
     )

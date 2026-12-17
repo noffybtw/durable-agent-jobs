@@ -141,6 +141,28 @@ def test_env_guard_passes_with_env_and_the_unit_gets_the_value(fake, env, tmp_pa
     assert ended(tmp_path, job_id)["state"] == "done"
 
 
+def test_ignore_env_lets_a_refused_variable_through_without_passing_it(fake, env, tmp_path):
+    assert run_cli(["start", "--", "true"], env, prefix="FOO=1").returncode == 2
+    job_id = start(env, "sh", "-c", 'test -z "$FOO"', opts=["--ignore-env", "FOO"], prefix="FOO=1")
+    assert ended(tmp_path, job_id)["state"] == "done"
+
+
+def test_start_from_an_interactive_shell_with_the_stock_ubuntu_bashrc(fake, env, tmp_path):
+    """/etc/skel/.bashrc exports LS_COLORS, LESSOPEN and LESSCLOSE after the shell started."""
+    rc = Path("/etc/skel/.bashrc")
+    if not rc.is_file():
+        pytest.skip("no /etc/skel/.bashrc on this host")
+    script = 'test -n "$LESSOPEN$LS_COLORS" || exit 99; "$@"; exit $?'
+    p = subprocess.run(
+        ["bash", "--rcfile", str(rc), "-i", "-c", script, "bash",
+         sys.executable, "-m", "durable_jobs", "start", "--max-runtime", "30", "--", "true"],
+        env=env, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL,
+        start_new_session=True,  # no controlling terminal for the interactive shell
+    )  # fmt: skip
+    assert p.returncode == 0, p.stderr
+    assert ended(tmp_path, p.stdout.strip())["state"] == "done"
+
+
 def test_inherited_variable_is_not_flagged_and_does_not_reach_the_unit(fake, env, tmp_path):
     """The known gap: a variable the parent already had is not "set for this call"."""
     job_id = start(env | {"BAR": "1"}, "sh", "-c", 'test -z "$BAR"')

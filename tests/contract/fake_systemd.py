@@ -33,7 +33,9 @@ def units(change=None):
         data = json.loads(p.read_text()) if p.exists() else {{}}
         if change:
             change(data)
-            p.write_text(json.dumps(data))
+            tmp = STATE / f".units.{{os.getpid()}}.tmp"  # the test reads without the lock
+            tmp.write_text(json.dumps(data))
+            os.replace(tmp, p)
         return data
 
 

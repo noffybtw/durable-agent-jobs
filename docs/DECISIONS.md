@@ -24,6 +24,12 @@ files 0600 regardless of the umask. Variable values passed with `--env` go to `s
 `start` holds the job lock from writing `job.json` until the unit is recorded as launched, so a
 `check` running in between skips the job instead of calling it lost.
 
+A state file that is not UTF-8 JSON, or lacks a key `check` reads (`job.json`: `id`, `name`,
+`unit`; `result.json`: `state`; `notify.json`: `event_id`, `status`, `attempts`, `next_at`,
+`first_failure_at`), or has another type there, is unreadable state: `check` reports that job,
+counts it as a problem (exit 1) and goes on with the others; `status` lists it as `unreadable`
+and exits 1; `stop` of it is one error line. Bad input never ends in a traceback.
+
 ## Why the unit result is not read from systemd
 Captured on systemd 255 with `--collect` (tests/fixtures/captured/systemd-255-calls.json): after a
 unit ends it is unloaded, and `systemctl --user show` answers `LoadState=not-found`,
@@ -47,10 +53,13 @@ the job lock:
 1. `sent` or `gave-up`: nothing to do.
 2. `sending` found: an earlier `check` died during the call; counted in `interrupted`, the retry
    follows the schedule from that attempt.
-3. More than two days after the first failure: `gave-up`, no call.
+3. The slot that is due (`next_at`) lies more than two days after the first failure: `gave-up`,
+   no call. It is the due slot that decides, not the time of the check: a check that runs late
+   (the example timer drifts by seconds) still makes the last slot's attempt, once.
 4. Before `next_at`: nothing to do.
-5. Otherwise: `attempts` + 1, `status = sending`, `next_at` = the next slot, written; then the
-   notifier is called. `accepted` or `timeout-after-accept` -> `sent`. `failed` -> `pending` with
+5. Otherwise: `attempts` + 1, `status = sending`, `next_at` = the next slot (past the window
+   when this is the last attempt, so an interrupted last call is not made again), written; then
+   the notifier is called. `accepted` or `timeout-after-accept` -> `sent`. `failed` -> `pending` with
    the next slot, or `gave-up` when the schedule has ended.
 
 ## Retry schedule
@@ -61,9 +70,17 @@ attempt a job end gets at most fifty-five notifier calls (tests/unit/test_check.
 
 ## Notifier protocol
 - `file:PATH`: appends one JSON line per event under `flock`.
-- `command:CMD`: CMD gets the event as one JSON line on stdin. Exit status zero = accepted. If its
-  first stdout line is `accepted`, the event counts as delivered even if CMD then fails or runs past
-  `--timeout`; the process group is killed at the timeout. Anything else = failed.
+- `command:CMD`: CMD gets the event as one JSON line on stdin. The outcome comes from CMD's exit
+  status, read with a wait bounded by `--timeout`, not from the end of its stdout: exit status zero
+  within the timeout = accepted, and a child CMD left in the background (`wake-agent &`, the woken
+  turn) keeps running and is never killed. stdin, stdout and stderr are temp files, so a child that
+  holds them open delays nothing; only the first stdout line is read. If that line is `accepted`,
+  the event counts as delivered even if CMD then fails or runs past `--timeout`. A CMD still
+  running at the timeout is killed with its process group (the wait for it is bounded too) and is
+  timeout-after-accept if it said `accepted` or exited zero just past the timeout, otherwise
+  failed. Anything else = failed. (Before the review fix, the end of stdout decided: a notifier
+  that exited zero with a background child was read as timed out, the child was killed, and the
+  wake was sent again on every retry.)
 - `webhook:URL`: POST of the event JSON with `Idempotency-Key: <event_id>`. A 2xx status = accepted;
   no connection, a send error or another status = failed; no answer before the timeout after the
   request was sent = timeout-after-accept.
@@ -75,8 +92,20 @@ Event keys: `event_id` (`<job id>:<state>`), `job_id`, `name`, `state`, `exit_co
 A variable counts as "set for this call" when the `djobs` process has it but its parent did not (or
 had another value) when the parent started (`/proc/<ppid>/environ`; wrappers such as `timeout` and
 `nice` are skipped). Shell bookkeeping (`_`, `SHLVL`, `PWD`, ...), venv activation (`VIRTUAL_ENV`,
-`VIRTUAL_ENV_PROMPT`: found when the README lines refused to run from an activated venv), the user
-bus variables and `DURABLE_JOBS_*` are ignored. `PATH`, `HOME` and `LANG` are always passed to the unit.
+`VIRTUAL_ENV_PROMPT`: found when the README lines refused to run from an activated venv), the stock
+Ubuntu `~/.bashrc` exports (`LS_COLORS`, `LESSOPEN`, `LESSCLOSE`) and make's bookkeeping for its
+children (`MAKEFLAGS`, `MAKELEVEL`, `MFLAGS`), both found in review, the user bus variables and
+`DURABLE_JOBS_*` are ignored. `PATH`, `HOME` and `LANG` are always passed to the unit. Any other
+name can be let through with `djobs start --ignore-env NAME` (repeatable); the job does not get it.
+There is deliberately no environment variable that holds a list of ignored names: the guard's
+input is the environment, and a list there would itself be set or not set per call.
+
+## Example check service
+examples/systemd/durable-jobs-check.service is `Type=oneshot` with `TimeoutStartSec=10min`. A
+oneshot pass that hangs would hold the timer, and with it every later notification; ten minutes is
+room for about twenty notifier calls at the default thirty-second `--timeout` plus the bounded kill
+wait. A pass stopped there leaves its current call marked `sending`, and the next pass retries it on
+the schedule (step 2 above), so the cost of the limit is at most one repeat, never a lost job end.
 
 ## Where the tests ran
 Integration tests and the matrix ran as an unprivileged user with its own lingering user manager on

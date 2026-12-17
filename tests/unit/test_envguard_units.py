@@ -36,6 +36,13 @@ def test_venv_activation_after_the_shell_started_is_not_refused():
     assert envguard.lost_vars(own, PARENT, {"PATH"}) == []
 
 
+def test_stock_bashrc_and_make_bookkeeping_are_ignored():
+    rc = {"LS_COLORS": "rs=0", "LESSOPEN": "| /usr/bin/lesspipe %s", "LESSCLOSE": "x %s %s"}
+    make = {"MAKEFLAGS": "s", "MAKELEVEL": "1", "MFLAGS": "-s"}
+    assert envguard.lost_vars(PARENT | rc | make, PARENT, set()) == []
+    assert envguard.lost_vars(PARENT | rc | {"FOO": "1"}, PARENT, set()) == ["FOO"]
+
+
 def test_unreadable_parent_means_no_check():
     assert envguard.lost_vars(PARENT | {"FOO": "1"}, None, set()) == []
 

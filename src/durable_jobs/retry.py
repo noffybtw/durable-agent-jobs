@@ -26,9 +26,10 @@ def next_attempt(first_failure: float, now: float) -> float | None:
     return first_failure + offset
 
 
-def given_up(first_failure: float, now: float) -> bool:
-    """True once no attempt may be made any more."""
-    return now - first_failure > GIVE_UP_AFTER
+def given_up(first_failure: float, due: float) -> bool:
+    """True when the attempt due at `due` is past the schedule (a late check still makes the last
+    slot's attempt)."""
+    return due - first_failure > GIVE_UP_AFTER
 
 
 def schedule() -> list[int]:

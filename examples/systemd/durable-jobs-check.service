@@ -5,5 +5,9 @@ Description=durable-agent-jobs: find ended and lost jobs, send due notifications
 
 [Service]
 Type=oneshot
+# A pass that hangs must not hold the timer (and every later notification) forever. Ten minutes is
+# room for about twenty notifier calls at the default 30 s --timeout; a pass stopped here leaves its
+# call marked as sending, and the next pass retries it on the schedule.
+TimeoutStartSec=10min
 # The file notifier; use command:... or webhook:... to wake an agent instead.
 ExecStart=%h/.local/bin/djobs check --notifier file:%h/.local/state/durable-jobs/events.jsonl

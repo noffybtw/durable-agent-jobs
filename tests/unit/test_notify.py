@@ -26,6 +26,12 @@ def test_spec_parsing_and_bad_specs():
             notify.from_spec(bad)
 
 
+@pytest.mark.parametrize("url", ["http://[::1", "http://127.0.0.1:abc/", "http://127.0.0.1:99999/"])
+def test_webhook_url_that_does_not_parse_is_a_spec_error(url):
+    with pytest.raises(notify.NotifierSpecError, match="webhook URL"):
+        notify.from_spec(f"webhook:{url}")
+
+
 def test_file_notifier_appends_one_json_line_per_event(tmp_path):
     n = notify.FileNotifier(tmp_path / "events.jsonl")
     assert n.send(EVENT).status == ACCEPTED
@@ -57,6 +63,38 @@ def test_command_that_accepts_then_overruns_the_timeout_is_timeout_after_accept(
     out = n.send(EVENT)
     assert out.status == TIMEOUT_AFTER_ACCEPT
     assert time.monotonic() - started < 15  # the whole process group was killed
+
+
+def test_command_that_exits_0_is_accepted_at_once_and_its_background_child_lives(tmp_path):
+    pid_file = tmp_path / "child.pid"
+    argv = ["sh", "-c", 'sleep 3 & echo $! > "$1"; exit 0', "sh", str(pid_file)]
+    out = notify.CommandNotifier(argv, timeout=1).send(EVENT)
+    assert out.status == ACCEPTED  # not timeout-after-accept: decided before the timeout
+    time.sleep(0.5)  # a kill sent to the group would have landed by now
+    assert _running(int(pid_file.read_text()))  # the woken turn is not killed
+
+
+def test_command_that_accepts_and_leaves_a_setsid_child_returns_within_the_timeout():
+    started = time.monotonic()
+    argv = ["sh", "-c", "echo accepted; setsid sleep 6 & exit 0"]
+    out = notify.CommandNotifier(argv, timeout=1).send(EVENT)
+    assert out.status == ACCEPTED and time.monotonic() - started < 3
+
+
+def test_command_killed_at_the_timeout_does_not_wait_for_a_setsid_child():
+    started = time.monotonic()
+    argv = ["sh", "-c", "setsid sleep 6 & sleep 30"]
+    out = notify.CommandNotifier(argv, timeout=1).send(EVENT)
+    assert out.status == FAILED and "timed out" in out.detail
+    assert time.monotonic() - started < 4
+
+
+def _running(pid: int) -> bool:
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+    except FileNotFoundError:
+        return False
+    return stat.rsplit(")", 1)[1].split()[0] not in ("Z", "X")
 
 
 def test_command_that_overruns_without_accepting_fails():
@@ -107,7 +145,10 @@ def server():
 
 
 @pytest.mark.allow_hosts(["127.0.0.1"])
-@pytest.mark.parametrize(("code", "status"), [(200, ACCEPTED), (202, ACCEPTED), (500, FAILED)])
+@pytest.mark.parametrize(
+    ("code", "status"),
+    [(200, ACCEPTED), (202, ACCEPTED), (301, FAILED), (404, FAILED), (500, FAILED)],
+)
 def test_webhook_status_codes(server, code, status):
     server.code = code
     url = f"http://127.0.0.1:{server.server_address[1]}/wake"

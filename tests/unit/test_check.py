@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import contextlib
 import threading
+import time
+from pathlib import Path
 
 import pytest
 
 from durable_jobs import jobs, store
-from durable_jobs.notify import ACCEPTED, FAILED, TIMEOUT_AFTER_ACCEPT, CommandNotifier
+from durable_jobs.notify import ACCEPTED, FAILED, TIMEOUT_AFTER_ACCEPT, CommandNotifier, Outcome
 from durable_jobs.retry import schedule
 from tests.helpers import BAD, ScriptedNotifier, finish, notify_state, start_job, vanish
 
@@ -130,6 +133,29 @@ def test_bad_sample_1_accepted_but_slow_command_notifier_is_woken_once(cfg, cloc
     assert notify_state(cfg, job_id)["outcome"] == TIMEOUT_AFTER_ACCEPT
 
 
+def test_command_notifier_that_exits_0_with_a_background_child_wakes_once(cfg, clock, tmp_path):
+    job_id = start_job(cfg)
+    finish(cfg, job_id, 0)
+    wakes, pid_file = tmp_path / "wakes.jsonl", tmp_path / "child.pid"
+    script = 'cat >> "$1"; sleep 3 & echo $! > "$2"; exit 0'
+    n = CommandNotifier(["sh", "-c", script, "sh", str(wakes), str(pid_file)], timeout=1)
+    run_checks(cfg, n, clock, 3, 15 * MIN)
+    assert len(wakes.read_text().splitlines()) == 1
+    assert notify_state(cfg, job_id)["outcome"] == ACCEPTED
+    pid = int(pid_file.read_text())
+    stat = (Path("/proc") / str(pid) / "stat").read_text()  # still there: not killed
+    assert stat.rsplit(")", 1)[1].split()[0] not in ("Z", "X")
+
+
+def test_command_notifier_with_a_setsid_child_does_not_hold_up_check(cfg):
+    job_id = start_job(cfg)
+    finish(cfg, job_id, 0)
+    n = CommandNotifier(["sh", "-c", "echo accepted; setsid sleep 6 & exit 0"], timeout=1)
+    started = time.monotonic()
+    lines, _ = jobs.check(cfg, n)
+    assert time.monotonic() - started < 3 and "notified (accepted)" in lines[0]
+
+
 def test_failed_notify_is_retried_on_the_schedule_not_before(cfg, clock):
     job_id = start_job(cfg)
     finish(cfg, job_id, 0)
@@ -160,15 +186,53 @@ def test_notify_that_always_fails_gives_up_at_48_hours(cfg, clock):
     assert n.events[-1]["attempt"] == 55
 
 
-def test_a_check_after_a_long_outage_gives_up_without_calling(cfg, clock):
+@pytest.mark.parametrize("cadence", [60, 61])
+def test_the_48_hour_attempt_is_made_by_a_check_that_runs_late(cfg, clock, cadence):
+    job_id = start_job(cfg)
+    finish(cfg, job_id, 1)
+    calls = []
+
+    class Fails:
+        def send(self, event):
+            calls.append(clock.now())
+            return Outcome(FAILED, "down")
+
+    run_checks(cfg, Fails(), clock, 50 * HOUR // cadence, cadence)
+    assert len(calls) == 1 + len(schedule())
+    assert 48 * HOUR <= calls[-1] - calls[0] < 48 * HOUR + cadence
+    assert notify_state(cfg, job_id)["status"] == "gave-up"
+
+
+def test_a_check_after_a_long_outage_makes_the_due_attempt_once_then_gives_up(cfg, clock):
     job_id = start_job(cfg)
     finish(cfg, job_id, 0)
     n = ScriptedNotifier(FAILED)
     jobs.check(cfg, n)
     clock.advance(49 * HOUR)
     lines, _ = jobs.check(cfg, n)
-    assert len(n.events) == 1 and "gave up" in lines[0]
+    assert len(n.events) == 2 and "gave up" in lines[0]
     assert notify_state(cfg, job_id)["status"] == "gave-up"
+    run_checks(cfg, n, clock, 3, HOUR)
+    assert len(n.events) == 2
+
+
+def test_notify_interrupted_every_time_gives_up_at_48_hours(cfg, clock):
+    job_id = start_job(cfg)
+    finish(cfg, job_id, 0)
+    calls = []
+
+    class Dies:
+        def send(self, event):
+            calls.append(clock.now())
+            raise KeyboardInterrupt  # every check is killed in the middle of the call
+
+    for _ in range(50 * 4):
+        with contextlib.suppress(KeyboardInterrupt):
+            jobs.check(cfg, Dies())
+        clock.advance(15 * MIN)
+    st = notify_state(cfg, job_id)
+    assert st["status"] == "gave-up" and st["first_failure_at"] == "2026-01-01T00:00:00Z"
+    assert len(calls) == 1 + len(schedule()) and calls[-1] - calls[0] == 48 * HOUR
 
 
 def test_bad_sample_3_check_finds_the_job_locked_and_sends_nothing(cfg, clock):
@@ -246,6 +310,41 @@ def test_corrupt_state_of_one_job_does_not_stop_the_others(cfg, clock):
     lines, problems = jobs.check(cfg, n)
     assert problems == 1 and any("state unreadable" in ln for ln in lines)
     assert [e["job_id"] for e in n.events] == [good]
+
+
+GOOD_RESULT = {"state": "done", "exit_code": 0, "ended_at": "2026-01-01T00:00:00Z"}
+
+
+@pytest.mark.parametrize(
+    ("file", "body"),
+    [
+        ("job.json", b"{}"),  # keys missing
+        ("job.json", b'{"id": "\xff\xfe"}'),  # not UTF-8
+        ("job.json", b'{"id": "x", "name": "x", "unit": ["daj-x"]}'),  # wrong type
+        ("result.json", b'{"state": 3}'),
+        ("notify.json", b'{"status": "pending"}'),
+        ("notify.json", b'{"event_id": "x", "status": "pending", "attempts": 1, '
+                        b'"first_failure_at": null, "next_at": "soon"}'),
+    ],
+    ids=["job-keys-missing", "job-not-utf8", "job-wrong-type", "result-wrong-type",
+         "notify-keys-missing", "notify-not-a-time"],
+)  # fmt: skip
+def test_wrong_shape_state_of_one_job_does_not_stop_the_others(cfg, clock, file, body):
+    bad, good = start_job(cfg), start_job(cfg)
+    finish(cfg, bad, 0)
+    finish(cfg, good, 0)
+    (cfg.root / "jobs" / bad / file).write_bytes(body)
+    n = ScriptedNotifier()
+    lines, problems = jobs.check(cfg, n)
+    assert problems == 1 and any(f"{bad}: state unreadable: {file}" in ln for ln in lines)
+    assert [e["job_id"] for e in n.events] == [good]
+    rows = {r["id"]: r for r in jobs.status(cfg)}
+    assert rows[bad]["state"] == "unreadable" and rows[good]["state"] == "done"
+    if file != "notify.json":  # stop reads result.json, then (no result yet) job.json
+        target = bad if file == "result.json" else start_job(cfg)
+        (cfg.root / "jobs" / target / file).write_bytes(body)
+        with pytest.raises(store.StoreError):
+            jobs.stop(cfg, target)
 
 
 def test_event_carries_the_log_tail(cfg):

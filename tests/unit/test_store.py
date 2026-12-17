@@ -20,6 +20,13 @@ def test_write_then_read_round_trip(tmp_path):
     assert store.read_json(tmp_path / "missing.json") is None
 
 
+def test_a_file_that_is_not_utf8_is_a_store_error(tmp_path):
+    p = tmp_path / "job.json"
+    p.write_bytes(b'{"id": "\xff\xfe"}')
+    with pytest.raises(store.StoreError, match="job.json: not valid UTF-8"):
+        store.read_json(p)
+
+
 def test_files_are_0600_and_dirs_0700_whatever_the_umask(tmp_path):
     old = os.umask(0)
     try:

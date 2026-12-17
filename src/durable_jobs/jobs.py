@@ -47,6 +47,33 @@ class Config:
     python: str = sys.executable
 
 
+# Keys this module reads from each state file, with their types. A file without one of them, or
+# with another type, is unreadable state (StoreError) like a file that is not JSON.
+JOB_KEYS = {"id": str, "name": str, "unit": str}
+RUN_KEYS = JOB_KEYS | {"argv": list, "cwd": str}
+RESULT_KEYS = {"state": str}
+NOTIFY_KEYS = {"event_id": str, "status": str, "attempts": int, "next_at": str,
+               "first_failure_at": (str, type(None))}  # fmt: skip
+NOTIFY_TIMES = ("next_at", "first_failure_at", "last_attempt_at")
+
+
+def read_state(path: Path, keys: Mapping[str, type | tuple[type, ...]]) -> dict | None:
+    data = store.read_json(path)
+    if data is None:
+        return None
+    for key, kind in keys.items():
+        if key not in data or not isinstance(data[key], kind) or isinstance(data[key], bool):
+            raise store.StoreError(f"{path.name}: {key!r} missing or of the wrong type")
+    if path.name == "notify.json":
+        for key in NOTIFY_TIMES:
+            try:
+                if data.get(key) is not None:
+                    parse_iso(data[key])
+            except (TypeError, ValueError):
+                raise store.StoreError(f"{path.name}: {key!r} is not a time") from None
+    return data
+
+
 def _now(cfg: Config) -> float:
     """Whole seconds, so a time written to a state file reads back as the same value."""
     return float(int(cfg.clock.now()))
@@ -121,10 +148,10 @@ def start(
 def stop(cfg: Config, job_id: str) -> str:
     d = job_dir(cfg, job_id)
     with store.job_lock(d):
-        done = store.read_json(d / "result.json")
+        done = read_state(d / "result.json", RESULT_KEYS)
         if done is not None:
             return f"{job_id}: already {done['state']}"
-        job = store.read_json(d / "job.json")
+        job = read_state(d / "job.json", JOB_KEYS)
         # Written first: the wrapper, terminated by the stop, then finds a result and keeps it.
         store.write_result_once(d, _result(STOPPED, _now(cfg), detail="stopped by djobs stop"))
     try:
@@ -139,7 +166,7 @@ def stop(cfg: Config, job_id: str) -> str:
 
 def run_wrapper(d: Path, clock: Clock | None = None) -> int:
     clock = clock or SystemClock()
-    job = store.read_json(d / "job.json")
+    job = read_state(d / "job.json", RUN_KEYS)
     if job is None:
         raise JobError(f"{d.name}: job.json missing")
     log = store.open_log(d)
@@ -160,7 +187,7 @@ def run_wrapper(d: Path, clock: Clock | None = None) -> int:
             )
         )
     except OSError as exc:
-        os.write(log, f"jobs: cannot start the command: {exc.__class__.__name__}\n".encode())
+        os.write(log, f"djobs: cannot start the command: {exc.__class__.__name__}\n".encode())
         code, result = (
             127,
             _result(FAILED, clock.now(), exit_code=127, detail="command not started"),
@@ -187,15 +214,15 @@ def run_wrapper(d: Path, clock: Clock | None = None) -> int:
 
 def _ended(cfg: Config, d: Path) -> tuple[dict | None, dict | None, str]:
     """(job, result or None while running, line). Marks a vanished job as lost."""
-    job = store.read_json(d / "job.json")
+    job = read_state(d / "job.json", JOB_KEYS)
     if job is None:
         return None, None, ""
-    res = store.read_json(d / "result.json")
+    res = read_state(d / "result.json", RESULT_KEYS)
     if res is not None:
         return job, res, ""
     if cfg.units.status(job["unit"]).alive:
         return job, None, ""
-    res = store.read_json(d / "result.json")  # the wrapper may have finished meanwhile
+    res = read_state(d / "result.json", RESULT_KEYS)  # the wrapper may have finished meanwhile
     if res is not None:
         return job, res, ""
     res = store.write_result_once(
@@ -226,7 +253,7 @@ def _notify(cfg: Config, d: Path, job: dict, res: dict, notifier: Notifier) -> s
         return ""
     event_id = f"{job['id']}:{state}"
     path = d / "notify.json"
-    n = store.read_json(path)
+    n = read_state(path, NOTIFY_KEYS)
     now = _now(cfg)
     if n is None or n.get("event_id") != event_id:
         n = {"event_id": event_id, "state": state, "status": PENDING, "attempts": 0,
@@ -237,7 +264,8 @@ def _notify(cfg: Config, d: Path, job: dict, res: dict, notifier: Notifier) -> s
         n["interrupted"] = n.get("interrupted", 0) + 1
         n["first_failure_at"] = n["first_failure_at"] or n.get("last_attempt_at")
     first = parse_iso(n["first_failure_at"]) if n["first_failure_at"] else None
-    if first is not None and given_up(first, now):
+    # Decided by the slot that is due, not by now: a check that runs late still makes the last one.
+    if first is not None and given_up(first, parse_iso(n["next_at"])):
         n.update(status=GAVE_UP, gave_up_at=iso(now))
         store.write_json(path, n)
         return f"{job['id']}: {state}, gave up notifying after {n['attempts']} attempt(s)"
@@ -248,9 +276,11 @@ def _notify(cfg: Config, d: Path, job: dict, res: dict, notifier: Notifier) -> s
         return ""
     # The attempt is written down before the call: if this process dies during the call, the next
     # check retries on the schedule instead of sending again at once.
+    # No planned slot: this is the last attempt; after an interruption next_at is then past the
+    # window and the next check gives up.
     planned = next_attempt(first if first is not None else now, now)
     n.update(status=SENDING, attempts=n["attempts"] + 1, last_attempt_at=iso(now),
-             next_at=iso(planned if planned is not None else now))  # fmt: skip
+             next_at=iso(planned if planned is not None else now + 1))  # fmt: skip
     store.write_json(path, n)
     outcome = notifier.send(event_for(job, res, n["attempts"], d))
     if outcome.status in DELIVERED:
@@ -303,11 +333,11 @@ def status(cfg: Config, job_id: str | None = None) -> list[dict]:
     rows = []
     for d in dirs:
         try:
-            job = store.read_json(d / "job.json")
+            job = read_state(d / "job.json", JOB_KEYS)
             if job is None:
                 continue
-            res = store.read_json(d / "result.json")
-            n = store.read_json(d / "notify.json") or {}
+            res = read_state(d / "result.json", RESULT_KEYS)
+            n = read_state(d / "notify.json", NOTIFY_KEYS) or {}
         except store.StoreError as exc:
             rows.append({"id": d.name, "state": "unreadable", "detail": str(exc)})
             continue

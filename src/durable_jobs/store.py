@@ -71,14 +71,17 @@ def write_json(path: Path, data: dict) -> None:
 
 
 def read_json(path: Path) -> dict | None:
+    """The JSON object in `path`, None if there is no file; anything unreadable is a StoreError."""
     try:
-        text = path.read_text(encoding="utf-8")
+        raw = path.read_bytes()
     except FileNotFoundError:
         return None
     except OSError as exc:
         raise StoreError(f"{path.name}: cannot read: {exc.strerror}") from None
     try:
-        data = json.loads(text)
+        data = json.loads(raw.decode("utf-8"))
+    except UnicodeDecodeError:
+        raise StoreError(f"{path.name}: not valid UTF-8") from None
     except ValueError:
         raise StoreError(f"{path.name}: not valid JSON") from None
     if not isinstance(data, dict):

@@ -22,8 +22,15 @@ class UsageError(Exception):
     pass
 
 
+class _Parser(argparse.ArgumentParser):
+    """Bad usage is one line (no usage block); `djobs -h` still prints the full help."""
+
+    def error(self, message):
+        self.exit(2, f"{self.prog}: error: {message}\n")
+
+
 def _parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="djobs", description="Durable jobs on systemd --user units.")
+    p = _Parser(prog="djobs", description="Durable jobs on systemd --user units.")
     p.add_argument("--state-dir", type=Path, help="default: $DURABLE_JOBS_DIR or ~/.local/state")
     sub = p.add_subparsers(dest="command", required=True)
     s = sub.add_parser(
@@ -33,9 +40,11 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--cwd", help="working directory of the command (default: current)")
     s.add_argument("--env", action="append", default=[], metavar="NAME[=VALUE]",
                    help="variable for the job; NAME alone takes the current value")  # fmt: skip
+    s.add_argument("--ignore-env", action="append", default=[], metavar="NAME",
+                   help="let the env guard pass NAME; the job does not get it")  # fmt: skip
     s.add_argument("--max-runtime", type=int, metavar="SECONDS",
                    help="systemd RuntimeMaxSec: the unit ends after this long")  # fmt: skip
-    st = sub.add_parser("status", help="list jobs, or one job")
+    st = sub.add_parser("status", help="list jobs, or one job (exit 1 if a job is unreadable)")
     st.add_argument("job", nargs="?")
     st.add_argument("--json", action="store_true")
     t = sub.add_parser("tail", help="last lines of a job's output")
@@ -73,8 +82,11 @@ def _cmd_start(cfg: jobs.Config, a, command: list[str]) -> int:
     if a.max_runtime is not None and not 1 <= a.max_runtime <= MAX_RUNTIME_LIMIT:
         raise UsageError("--max-runtime must be between one second and seven days")
     user_env = _env_pairs(a.env)
+    for name in a.ignore_env:
+        if not name.isidentifier():
+            raise UsageError(f"--ignore-env {name!r}: not a variable name")
     lost = envguard.lost_vars(
-        os.environ, envguard.parent_environ(), set(user_env) | set(PASS_THROUGH)
+        os.environ, envguard.parent_environ(), set(user_env) | set(PASS_THROUGH) | set(a.ignore_env)
     )
     if lost:
         print(envguard.refusal(lost), file=sys.stderr)
@@ -94,15 +106,18 @@ def _cmd_status(cfg: jobs.Config, a) -> int:
     rows = jobs.status(cfg, a.job)
     if a.json:
         print(json.dumps(rows, indent=1))
-        return 0
+        return 1 if any(r["state"] == "unreadable" for r in rows) else 0
     if not rows:
         print("no jobs")
     for r in rows:
+        if r["state"] == "unreadable":
+            print(f"{r['id']}  unreadable  {r['detail']}")
+            continue
         code = r.get("exit_code") if r.get("signal") is None else f"signal {r['signal']}"
         nxt = f" next try {r['next_try']}" if r.get("next_try") else ""
         print(f"{r['id']}  {r['state']}  exit {code if code is not None else '-'}  "
               f"notify {r.get('notify', '-')}{nxt}  {r.get('name', '')}")  # fmt: skip
-    return 0
+    return 1 if any(r["state"] == "unreadable" for r in rows) else 0
 
 
 def _cmd_check(cfg: jobs.Config, a) -> int:
@@ -132,11 +147,11 @@ def main(argv: list[str] | None = None) -> int:
         a = parser.parse_args(argv)
     except SystemExit as exc:
         return int(exc.code or 0)
-    if a.command == "_run":
-        return jobs.run_wrapper(a.job_dir)
-    root = a.state_dir or store.default_root()
-    cfg = jobs.Config(root=root, units=SystemdUnits())
     try:
+        if a.command == "_run":
+            return jobs.run_wrapper(a.job_dir)
+        root = a.state_dir or store.default_root()
+        cfg = jobs.Config(root=root, units=SystemdUnits())
         if command and a.command != "start":
             raise UsageError("only start takes a command after --")
         if a.command == "start":
@@ -151,11 +166,11 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         return _cmd_check(cfg, a)
     except UsageError as exc:
-        print(f"jobs: {exc}", file=sys.stderr)
+        print(f"djobs: {exc}", file=sys.stderr)
         return 2
     except jobs.JobError as exc:
-        print(f"jobs: {exc}", file=sys.stderr)
+        print(f"djobs: {exc}", file=sys.stderr)
         return 2 if str(exc).startswith(("no such job", "not a job id")) else 1
     except (store.StoreError, OSError) as exc:
-        print(f"jobs: {exc.__class__.__name__}: {exc}", file=sys.stderr)
+        print(f"djobs: {exc.__class__.__name__}: {exc}", file=sys.stderr)
         return 1
