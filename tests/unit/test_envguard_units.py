@@ -31,7 +31,8 @@ def test_shell_noise_and_own_config_are_ignored():
 
 
 def test_venv_activation_after_the_shell_started_is_not_refused():
-    venv = {"VIRTUAL_ENV": "/srv/v", "VIRTUAL_ENV_PROMPT": "v", "PATH": "/srv/v/bin:/usr/bin"}
+    venv = {"VIRTUAL_ENV": "/srv/v", "VIRTUAL_ENV_PROMPT": "v", "PATH": "/srv/v/bin:/usr/bin",
+            "PS1": "(v) \\u@\\h:\\w\\$ "}  # fmt: skip
     own = PARENT | venv
     assert envguard.lost_vars(own, PARENT, {"PATH"}) == []
 

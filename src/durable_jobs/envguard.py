@@ -33,6 +33,7 @@ NOISE = frozenset(
         "MFLAGS",
         "VIRTUAL_ENV",
         "VIRTUAL_ENV_PROMPT",
+        "PS1",
         "XDG_RUNTIME_DIR",
         "DBUS_SESSION_BUS_ADDRESS",
         "PYTEST_CURRENT_TEST",

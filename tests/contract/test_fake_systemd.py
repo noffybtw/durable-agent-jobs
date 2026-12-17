@@ -152,7 +152,8 @@ def test_start_from_an_interactive_shell_with_the_stock_ubuntu_bashrc(fake, env,
     rc = Path("/etc/skel/.bashrc")
     if not rc.is_file():
         pytest.skip("no /etc/skel/.bashrc on this host")
-    script = 'test -n "$LESSOPEN$LS_COLORS" || exit 99; "$@"; exit $?'
+    # then a venv is activated in that shell: activate exports PS1
+    script = 'test -n "$LESSOPEN$LS_COLORS" || exit 99; export PS1="(venv) $PS1"; "$@"; exit $?'
     p = subprocess.run(
         ["bash", "--rcfile", str(rc), "-i", "-c", script, "bash",
          sys.executable, "-m", "durable_jobs", "start", "--max-runtime", "30", "--", "true"],

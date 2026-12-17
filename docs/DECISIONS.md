@@ -92,7 +92,7 @@ Event keys: `event_id` (`<job id>:<state>`), `job_id`, `name`, `state`, `exit_co
 A variable counts as "set for this call" when the `djobs` process has it but its parent did not (or
 had another value) when the parent started (`/proc/<ppid>/environ`; wrappers such as `timeout` and
 `nice` are skipped). Shell bookkeeping (`_`, `SHLVL`, `PWD`, ...), venv activation (`VIRTUAL_ENV`,
-`VIRTUAL_ENV_PROMPT`: found when the README lines refused to run from an activated venv), the stock
+`VIRTUAL_ENV_PROMPT`, and `PS1`, which activate exports with the prompt: found when the README lines refused to run from an activated venv), the stock
 Ubuntu `~/.bashrc` exports (`LS_COLORS`, `LESSOPEN`, `LESSCLOSE`) and make's bookkeeping for its
 children (`MAKEFLAGS`, `MAKELEVEL`, `MFLAGS`), both found in review, the user bus variables and
 `DURABLE_JOBS_*` are ignored. `PATH`, `HOME` and `LANG` are always passed to the unit. Any other

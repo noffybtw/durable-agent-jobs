@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import contextlib
+import select
+import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -256,6 +259,39 @@ def test_bad_sample_3_check_finds_the_job_locked_and_sends_nothing(cfg, clock):
         release.set()
         t.join()
     assert n.events == [] and "busy" in lines[0]
+    jobs.check(cfg, n)
+    assert len(n.events) == 1
+
+
+HOLD_LOCK = """
+import fcntl, os, sys
+fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o600)
+fcntl.flock(fd, fcntl.LOCK_EX)
+print("held", flush=True)
+sys.stdin.read()
+"""
+
+
+def test_check_finds_the_job_locked_by_another_process_and_sends_nothing(cfg, clock):
+    job_id = start_job(cfg)
+    finish(cfg, job_id, 0)
+    d = cfg.root / "jobs" / job_id
+    child = subprocess.Popen(
+        [sys.executable, "-I", "-c", HOLD_LOCK, str(d / "lock")],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    n = ScriptedNotifier(ACCEPTED)
+    try:
+        ready, _, _ = select.select([child.stdout], [], [], 10)
+        assert ready and child.stdout.readline() == "held\n"
+        lines, problems = jobs.check(cfg, n)
+    finally:
+        child.stdin.close()  # the child reads EOF and exits, which releases the lock
+        child.wait(10)
+    assert lines == [f"{job_id}: busy, skipped (another check or a start holds it)"]
+    assert problems == 0 and n.events == []
     jobs.check(cfg, n)
     assert len(n.events) == 1
 
