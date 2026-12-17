@@ -30,6 +30,12 @@ def test_shell_noise_and_own_config_are_ignored():
     assert envguard.lost_vars(own, PARENT, set()) == []
 
 
+def test_venv_activation_after_the_shell_started_is_not_refused():
+    venv = {"VIRTUAL_ENV": "/srv/v", "VIRTUAL_ENV_PROMPT": "v", "PATH": "/srv/v/bin:/usr/bin"}
+    own = PARENT | venv
+    assert envguard.lost_vars(own, PARENT, {"PATH"}) == []
+
+
 def test_unreadable_parent_means_no_check():
     assert envguard.lost_vars(PARENT | {"FOO": "1"}, None, set()) == []
 

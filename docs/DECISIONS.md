@@ -74,8 +74,9 @@ Event keys: `event_id` (`<job id>:<state>`), `job_id`, `name`, `state`, `exit_co
 ## Env guard
 A variable counts as "set for this call" when the `djobs` process has it but its parent did not (or
 had another value) when the parent started (`/proc/<ppid>/environ`; wrappers such as `timeout` and
-`nice` are skipped). Shell bookkeeping (`_`, `SHLVL`, `PWD`, ...), the user bus variables and
-`DURABLE_JOBS_*` are ignored. `PATH`, `HOME` and `LANG` are always passed to the unit.
+`nice` are skipped). Shell bookkeeping (`_`, `SHLVL`, `PWD`, ...), venv activation (`VIRTUAL_ENV`,
+`VIRTUAL_ENV_PROMPT`: found when the README lines refused to run from an activated venv), the user
+bus variables and `DURABLE_JOBS_*` are ignored. `PATH`, `HOME` and `LANG` are always passed to the unit.
 
 ## Where the tests ran
 Integration tests and the matrix ran as an unprivileged user with its own lingering user manager on

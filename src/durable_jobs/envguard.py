@@ -13,7 +13,8 @@ import os
 from collections.abc import Mapping
 from pathlib import Path
 
-# Set by shells and terminals per process, or configuration for `djobs` itself, not for the command.
+# Set by shells and terminals per process, by venv activation (its effect reaches the job through
+# the PATH that is always passed), or configuration for `djobs` itself; not meant for the command.
 NOISE = frozenset(
     {
         "_",
@@ -22,6 +23,8 @@ NOISE = frozenset(
         "OLDPWD",
         "COLUMNS",
         "LINES",
+        "VIRTUAL_ENV",
+        "VIRTUAL_ENV_PROMPT",
         "XDG_RUNTIME_DIR",
         "DBUS_SESSION_BUS_ADDRESS",
         "PYTEST_CURRENT_TEST",
