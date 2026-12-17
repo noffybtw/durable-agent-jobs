@@ -92,8 +92,9 @@ def test_result_written_while_check_looks_is_not_lost(cfg, units, monkeypatch):
     monkeypatch.setattr(units, "status", status_then_finish)
     n = ScriptedNotifier()
     monkeypatch.setattr(store, "job_lock", _no_lock)
-    jobs.check(cfg, n)
+    lines, _ = jobs.check(cfg, n)
     assert [e["state"] for e in n.events] == ["done"]
+    assert not any("lost" in ln for ln in lines)
 
 
 class _no_lock:
@@ -139,6 +140,7 @@ def test_failed_notify_is_retried_on_the_schedule_not_before(cfg, clock):
     assert len(n.events) == 1
     clock.advance(1 * MIN)
     jobs.check(cfg, n)
+    assert len(n.events) == 2  # exactly a quarter hour after the failure
     clock.advance(15 * MIN)
     jobs.check(cfg, n)
     run_checks(cfg, n, clock, 5, HOUR)

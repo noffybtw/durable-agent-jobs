@@ -3,10 +3,12 @@ Every number in README.md comes from a row below. Raw output of each run is in r
 
 | ID | Metric | Value | Unit | Command | Date (UTC) | Environment | Commit | Raw |
 |----|--------|-------|------|---------|------------|-------------|--------|-----|
+| R1 | tests passed | 126 | tests | `pytest -p no:cacheprovider` | 2026-12-17 | E1 | 11d1067 | results/20261217-tests/pytest.txt |
+| R2 | real systemd integration tests passed | 9 | tests | `pytest -p no:cacheprovider -m systemd` | 2026-12-17 | E1 | 11d1067 | results/20261217-tests/pytest-systemd.txt |
+| R3 | reliability matrix scenarios passed | 12/12 | scenarios | `python scripts/matrix.py --out results/20261217-matrix` | 2026-12-17 | E1 | 11d1067 | results/20261217-matrix/matrix.jsonl |
 
 ## Environments
 E1: Linux x86_64, 6 vCPU, 11 GB RAM, Ubuntu 24.04, systemd 255 (255.4-1ubuntu8.18) user manager, Python 3.12.3, deps from requirements.lock; tests run as an unprivileged user with its own lingering user manager; no LLM call, no network
-E2: same host as E1, the user bus address pointed at a path where no manager listens (what a runner without a user session gives)
 
 ## Live-call budget
 Cap for this repo: 0 calls. Used: 0 (run ids: none). Provider: none - this repo makes no LLM call.

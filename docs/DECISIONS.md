@@ -80,7 +80,7 @@ had another value) when the parent started (`/proc/<ppid>/environ`; wrappers suc
 ## Where the tests ran
 Integration tests and the matrix ran as an unprivileged user with its own lingering user manager on
 the host in docs/RESULTS.md environment E1. On a runner without a user manager they skip with the
-reason in the skip message (row R3 shows the count on that host with the bus pointed elsewhere).
+reason in the skip message.
 
 ## Deviations from the portfolio template
 - No `python -m durable_jobs demo`: the point of the repo is a real systemd unit, which an offline
